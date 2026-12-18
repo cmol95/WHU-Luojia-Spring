@@ -1,6 +1,6 @@
 # 又到珞珈春 · WHU Luojia Spring
 
-**AI 制作署名**　GPT 6.3 Astra　｜　**制作工具**　Codex、Blender
+**使用的 AI 模型**　GPT 6.3 Astra　｜　**制作工具**　Codex、Blender
 
 > **非商用声明**　本项目仅作非商业展示与学习交流，未授权将原创内容用于商业用途。第三方素材遵循各自的许可。详见[使用范围与署名](CREDITS.md)。
 
