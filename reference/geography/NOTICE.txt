@@ -1,0 +1,22 @@
+《又到珞珈春》 · 校园地理参照与地形
+
+© OpenStreetMap contributors
+https://www.openstreetmap.org/copyright
+OSM-derived vector and place databases in campus.json, landmarks.csv and layout/ are made available under the Open Database License (ODbL) 1.0.
+https://opendatacommons.org/licenses/odbl/1-0/
+Use python fetch.py --build to obtain the projected and simplified data, including lookup aliases. Coordinates are local metres, with +Y pointing up the central steps. The geographic reader is whu_geo.py. Source extracts and raw photographs are not redistributed.
+
+produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
+https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM
+The raster adaptations include estimated grades and shorelines. These approximations are for creative use, not site survey.
+
+Copernicus GLO-30 source
+© DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
+https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N30_00_E114_00_DEM/Copernicus_DSM_COG_10_N30_00_E114_00_DEM.tif
+
+Supplemental urban context and landscape layout
+© OpenStreetMap contributors. The OSM-derived vector and feature databases in layout/ are released under ODbL 1.0.
+https://www.openstreetmap.org/copyright
+https://opendatacommons.org/licenses/odbl/1-0/
+The context dataset is listed in layout/city.json. The separate licence of the original Copernicus DSM above still applies to its source values and adaptations.
+The scene uses clipped travel surfaces, estimated tree locations and contextual building shells. OSM water features, geometry setbacks, estimated shoreline heights and a 25 m context grid inform narrow banks. Building heights without tags, crown locations, habitat, seasonal species, shoreline cross sections, tree counts and building finishes are design estimates.

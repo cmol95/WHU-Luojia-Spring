@@ -1,0 +1,4 @@
+# Optional, only for --mcp on command-line builds
+-r requirements.txt
+mcp-for-blender==2.6.7
+mcp==1.30.0
