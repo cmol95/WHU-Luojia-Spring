@@ -19,6 +19,7 @@ SRC = ROOT / 'src'
 sys.path.insert(0, str(SRC))
 import timeline
 import quality
+import film_cast
 
 
 def run(cmd, env):
@@ -48,7 +49,33 @@ def blender(args, script, options, file=None, extra=None):
 
 
 def ensure(a, groups):
-    fetch.restore(groups, source=a.source, offline=a.offline, edits=True)
+    fetch.restore(groups, source=a.source, offline=a.offline, edits=True, classic=a.classic)
+
+
+def assign(a, c):
+    return not a.classic and c.number in film_cast.ALL
+
+
+def cast(a, items):
+    # Load a fresh Blender process per shot. Saving never touches the source.
+    selected = [c for c in items if assign(a, c)]
+    if not selected:
+        raise ValueError('这些镜头没有替换人物，请直接打开基础场景')
+    ensure(a, ['build'] if a.rebuilt else [c.id for c in selected])
+    for c in selected:
+        file = c.file.with_suffix('.rebuilt.blend') if a.rebuilt else c.file
+        dest = c.file.with_suffix('.cast.blend')
+        if not file.is_file():
+            raise FileNotFoundError(f'请先重建 {c.id}')
+        if dest.exists() and not a.replace:
+            raise FileExistsError(f'{dest.name} 已存在，请先另存修改。需要重做可加 --replace')
+    for c in selected:
+        file = c.file.with_suffix('.rebuilt.blend') if a.rebuilt else c.file
+        dest = c.file.with_suffix('.cast.blend')
+        opts = [c.id, 'save'] + (['--replace'] if a.replace else [])
+        blender(a, 'cast/prepare.py', opts, file)
+        blender(a, 'cast/prepare.py', [c.id, 'verify'], dest)
+        print('已装配并复开',dest.name,flush=True)
 
 
 def rebuild(a, items):
@@ -72,12 +99,18 @@ def rebuild(a, items):
         print('完成场景',dest,flush=True)
 
 
-def signature(c, file, width, samples, threshold, depth, rebuilt):
+def signature(c, file, width, samples, threshold, depth, rebuilt, people=False, prepared=False):
     stamp = lambda p: [p.stat().st_size, p.stat().st_mtime_ns]
-    linked = fetch.index()['groups'][c.id]
+    linked = fetch.select([c.id], classic=not people)
     versions = {name:stamp(ROOT/name) for name in linked if not name.endswith('.blend')}
     spec = dict(scene=fetch.digest(file),width=width,samples=samples,threshold=threshold,
                 depth=depth,manual=rebuilt,links=versions,code=fetch.digest(SRC/'render.py'))
+    if people:
+        code = sorted((SRC/'cast').glob('*.py')) + [SRC/'film_cast.py']
+        spec['cast'] = [fetch.digest(p) for p in code]
+        spec['prepared'] = prepared
+        if not prepared:
+            spec['face'] = fetch.digest(ROOT/'assets/cast/face.blend')
     return hashlib.sha256(json.dumps(spec,sort_keys=True).encode()).hexdigest()
 
 
@@ -104,14 +137,21 @@ def render(a, items):
         file = c.file.with_suffix('.rebuilt.blend') if a.rebuilt else c.file
         if not file.is_file():
             raise FileNotFoundError(f'请先重建 {c.id}')
+        people = assign(a, c)
+        if people and a.prepared:
+            file = c.file.with_suffix('.cast.blend')
+            if not file.is_file():
+                raise FileNotFoundError(f'请先运行 python film.py cast --shot {c.id}')
         limit = a.samples or quality.budget(c,a.width)
         review = quality.REVIEW.get(c.number) if a.width in (1920,3840) else None
+        if people and a.width in (1920,3840):
+            review = film_cast.unpack(c.number)[2:]
         if review and a.samples is None:
             limit = review[0]
         depth = '16' if review or a.width == 3840 else '8'
         threshold = review[1] if review else None
         selected = str(1+c.frames//2) if a.sample else a.frames
-        sig = signature(c,file,a.width,limit,threshold,depth,a.rebuilt)
+        sig = signature(c,file,a.width,limit,threshold,depth,a.rebuilt,people,a.prepared)
         # Tests and frames with custom sample counts never poison the final negative.
         folder = ROOT/'build'/('samples' if a.sample else 'frames')/bucket(a)/c.id
         folder.mkdir(exist_ok=True,parents=True)
@@ -139,12 +179,18 @@ def render(a, items):
         if a.replace or a.sample:
             options.append('--replace')
         log.write_text(json.dumps(dict(signature=sig,scene=file.name,samples=limit,depth=depth),indent=2),'utf8')
-        blender(a,'render.py',options,file)
+        if people:
+            mode = 'prepared' if a.prepared else 'render'
+            blender(a, 'cast/prepare.py', [c.id,mode,*options], file)
+        else:
+            blender(a,'render.py',options,file)
         print('底片',folder.relative_to(ROOT),flush=True)
 
 
 def bucket(a):
     scale = {1920:'1080',3840:'4K'}.get(a.width,str(a.width))
+    if not a.classic:
+        scale += '-prepared' if a.prepared else '-v2'
     return scale + (f'-s{a.samples}' if a.samples else '') + ('-rebuilt' if a.rebuilt else '')
 
 
@@ -237,7 +283,7 @@ def compose(a,items,full):
             temp.write_text(json.dumps(saved,indent=2),'utf8')
             os.replace(temp,records)
         label = f'{name}_{style}_{bucket(a)}_{"silent" if audio is None else audio.stem}.mp4'
-        dest = finish.mux(cuts,w,out/label,audio,library=library)
+        dest = finish.mux(cuts,w,out/label,audio,library=library,cast=any(assign(a,c) for c in items))
         check_movie(dest,sum(c.frames for c in cuts),w,audio is not None)
     if full:
         places.srt(out/'Luojia-Spring.srt')
@@ -303,7 +349,7 @@ def edit(a, items, full):
 
 def parser():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('task',choices=['check','rebuild','render','audio','foley','compose','produce','edit'])
+    p.add_argument('task',choices=['check','cast','rebuild','render','audio','foley','compose','produce','edit'])
     g=p.add_mutually_exclusive_group()
     g.add_argument('--shot',help='镜号，例如 S18、03-05 或 S04,S28')
     g.add_argument('--master',action='store_true',help='适用于 check 或 rebuild')
@@ -316,6 +362,9 @@ def parser():
     p.add_argument('--cpu',action='store_true')
     p.add_argument('--threads',type=int,default=0,help='Blender CPU 线程数，0 表示自动')
     p.add_argument('--mcp',action='store_true',help='重建时使用本机 Blender MCP')
+    g=p.add_mutually_exclusive_group()
+    g.add_argument('--classic',action='store_true',help='使用第一版角色和第一版底片目录')
+    g.add_argument('--prepared',action='store_true',help='使用已装配的 .cast.blend，保留手动修改')
     p.add_argument('--rebuilt',action='store_true',help='改用重建的场景副本')
     p.add_argument('--replace',action='store_true',help='重算指定帧或重建的副本')
     p.add_argument('--style',choices=['clean','places','both'],default='both',help='净画、地标或二者')
@@ -338,6 +387,12 @@ def parser():
 def main():
     p=parser()
     a=p.parse_args()
+    if a.task=='cast' and (a.prepared or a.classic):
+        p.error('cast 从基础镜头或 --rebuilt 副本装配，无需 --classic 或 --prepared')
+    if a.rebuilt and a.prepared:
+        p.error('请在 --prepared 人物副本和 --rebuilt 基础副本中选择一种')
+    if (a.prepared or a.classic) and a.task not in ('render','produce','compose','edit'):
+        p.error('版本选项只用于 render、produce、compose 和 edit')
     if a.shot == '':
         p.error('请给出镜号')
     if a.rebuilt and a.task=='rebuild' and not a.master:
@@ -363,6 +418,8 @@ def main():
         names = (['shots/珞珈山_校园总图.blend'] if a.master else [f'shots/{c.id}.blend' for c in items] if a.shot else [])
         ensure(a,['build'] if a.rebuilt else ['master'] if a.master else [c.id for c in items] if a.shot else [])
         blender(a,'audit.py',names)
+    elif a.task=='cast':
+        cast(a,items)
     elif a.task=='rebuild':
         rebuild(a,items)
     elif a.task=='edit':

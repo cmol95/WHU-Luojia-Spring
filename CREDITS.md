@@ -34,6 +34,16 @@ produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defenc
 - 行走、跑步与登阶的基础曲线从 9 段 120 Hz 动作记录中提取。编号为 07_01、08_03、35_03、37_01、35_17、35_20、83_34、83_28 和 113_19。仅使用派生的动作曲线和镜内关键帧。动作来自 [CMU Graphics Lab Motion Capture Database](http://mocap.cs.cmu.edu/)。该数据库的建设得到 NSF EIA-0196217 资助。
 - 环境光和部分表面材质来自 [Poly Haven](https://polyhaven.com/license)，按 CC0 使用。具体作品、作者和原始扫描尺寸见[逐项索引](reference/PolyHaven.md)。
 
+## 人物版新增素材
+
+人物版的 18 种造型使用两类面部基底。上文非商业声明只涉及本项目有权决定使用范围的原创部分。下列素材的原有许可保持不变，请随使用场景保留作者、原作、许可和修改说明。
+
+- 女性角色的面部、部分五官和发片源于 [Jungle Jim](https://sketchfab.com/jungle_jim) 的 [Alina Ip, realistic Asian woman (Animated)](https://sketchfab.com/3d-models/alina-ip-realistic-asian-woman-animated-600d4d4aa71c4181b2567a3605ce8c57)，原作标注 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。保留了头部组件，移除原身体和动画，重做面形、头颈连接、发型、表情和部分材质。署名文本随人物库保存。
+- 男性角色使用 MakeHuman 网格。皮肤细节来自 Lee Perry-Smith 的 *Infinite, 3D Head Scan*，经 [three.js 素材目录](https://github.com/mrdoob/three.js/tree/dev/examples/models/gltf/LeePerrySmith)获取。[原始许可文件](https://github.com/mrdoob/three.js/blob/dev/examples/models/gltf/LeePerrySmith/LeePerrySmith_License.txt)标注 [CC BY 3.0 Unported](https://creativecommons.org/licenses/by/3.0/)。工程重投影、混合了颜色、反光与位移纹理，分包未收录原扫描网格。
+- 角色是影片中的虚构成年人。原作者没有为本片或其后续使用背书。自制副本、渲染结果或衍生素材对外使用前，请核对相应许可与第三方权利。
+
+[可随作品保留的完整署名](docs/人物署名.txt) · [逐镜使用情况](docs/人物出镜表.csv) · [装配与修改](docs/人物.md)
+
 ## 字体
 
 本片使用 6 个字体文件。随代码保留五个家族各自的版权声明和 SIL Open Font License。字体随素材分包还原。

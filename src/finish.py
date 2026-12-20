@@ -201,11 +201,15 @@ def encode(c,width,quality=15,replace=False,jobs=2):
     if rc or not exact(temp,c.frames,width):raise IOError(f'Invalid segment {file} / code {rc}')
     os.replace(temp,file);print('READY',file,round(time.time()-start,2),flush=True)
     return file
-def metadata(audio=None):
+def metadata(audio=None,cast=False):
     lines=(ROOT/'reference'/'geography'/'NOTICE.txt').read_text('utf-8-sig').splitlines()
     result=' · '.join([lines[2],lines[3],next(x for x in lines if x.startswith('produced using'))])
+    if cast:
+        result += (' · Alina Ip, realistic Asian woman (Animated) by Jungle Jim, CC BY 4.0, adapted head and hair'
+                   ' · Infinite by Lee Perry-Smith, CC BY 3.0, remapped skin textures'
+                   ' · https://github.com/cmol95/WHU-Luojia-Spring/blob/sources-v2/CREDITS.md')
     return result
-def mux(cuts,width,dest,audio=None,export=True,library=None):
+def mux(cuts,width,dest,audio=None,export=True,library=None,cast=False):
     work=segment(cuts[0],width).parent
     work.mkdir(exist_ok=True,parents=True)
     paths=[(Path(library)/(c.id+'.mp4') if library else segment(c,width)) for c in cuts]
@@ -223,7 +227,7 @@ def mux(cuts,width,dest,audio=None,export=True,library=None):
     if audio:
         sequence.extend(['-i',str(audio),'-map','0:v:0','-map','1:a:0','-c:a','aac','-b:a','320k','-ar','48000'])
     else:sequence.append('-an')
-    sequence.extend(['-c:v','copy',*['-bsf:v','h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0','-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709','-color_range','tv','-movflags','+faststart+write_colr'],'-video_track_timescale','24000','-metadata','title=又到珞珈春'+(' · '+cuts[0].label if len(cuts)==1 else ''),'-metadata','comment='+metadata(audio),'-t',f'{duration:.6f}',str(temp)])
+    sequence.extend(['-c:v','copy',*['-bsf:v','h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0','-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709','-color_range','tv','-movflags','+faststart+write_colr'],'-video_track_timescale','24000','-metadata','title=又到珞珈春'+(' · '+cuts[0].label if len(cuts)==1 else ''),'-metadata','comment='+metadata(audio,cast),'-t',f'{duration:.6f}',str(temp)])
     try:cmd(sequence)
     finally:
         if len(paths)>1:manifest.unlink(missing_ok=True)

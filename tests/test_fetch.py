@@ -68,7 +68,7 @@ class Release(unittest.TestCase):
         blocks, files = fetch.layout()
         self.assertEqual(set(manifest['files']), set(files))
         self.assertEqual({i for i, _, _ in blocks}, set(range(len(manifest['packs']))))
-        self.assertEqual(sum(n.endswith('.blend') for n in files), 57)
+        self.assertEqual(sum(n.endswith('.blend') for n in files), 58)
         self.assertEqual([n for n in files if n.startswith('local/')], [fetch.CREST])
         self.assertEqual([n for n in files if n.endswith(('.mp3','.wav','.mp4','.pt'))], [])
         for name in files:
@@ -182,7 +182,7 @@ class Scratch(unittest.TestCase):
 
     def test_release_url_and_cache(self):
         self.checks.unlink()
-        url = 'https://github.com/cmol95/WHU-Luojia-Spring/releases/download/sources-v1/'+self.name
+        url = 'https://github.com/cmol95/WHU-Luojia-Spring/releases/download/'+self.m.TAG+'/'+self.name
         self.net.side_effect = None
         self.net.return_value = io.BytesIO(self.body)
         self.m.restore()

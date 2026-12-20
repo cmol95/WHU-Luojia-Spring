@@ -21,13 +21,15 @@ from functools import lru_cache
 
 ROOT = Path(__file__).resolve().parent
 REPOSITORY = 'cmol95/WHU-Luojia-Spring'
-TAG = 'sources-v1'
-BASE = 'https://github.com/' + REPOSITORY + '/releases/download/' + TAG + '/'
+BASE_TAG = 'sources-v1'
+TAG = 'sources-v2'
+TAGS = (BASE_TAG, TAG)
+BASE = 'https://github.com/' + REPOSITORY + '/releases/download/'
 RECIPES = ROOT / 'recipes'
 CACHE = ROOT / '.sources' / TAG
 CREST = 'local/WHU-1893.png'
 MIB = 1 << 20
-SUFFIXES = {'.blend', '.png', '.jpg', '.hdr', '.json', '.npz', '.csv', '.flac', '.otf', '.ttf',
+SUFFIXES = {'.blend', '.png', '.jpg', '.hdr', '.json', '.npz', '.npy', '.csv', '.flac', '.otf', '.ttf',
             '.mhskel', '.mhmat', '.mhclo', '.mhw', '.obj', '.target'}
 
 
@@ -104,15 +106,43 @@ def matches(p, meta):
     return p.is_file() and p.stat().st_size == meta['size'] and digest(p) == meta['sha256']
 
 
+def append_upgrade(manifest, base):
+    """Keep v1 block IDs and previously downloaded files intact."""
+    patch = json.loads((RECIPES / 'upgrade.json').read_text('utf8'))
+    if (patch.get('format') != 1 or patch.get('base') != BASE_TAG or patch.get('tag') != TAG
+            or hashlib.sha256(base.strip()).hexdigest() != patch.get('base_sha256')):
+        raise ValueError('人物分包和校园基础清单不一致，请使用同一提交中的文件')
+    if set(patch['files']) & manifest['files'].keys():
+        raise ValueError('人物增量包不能替换已有的文件')
+    if any(not k.startswith('assets/cast/') for k in patch['files']):
+        raise ValueError('增量包只允许包含人物素材')
+    for pack in manifest['packs']:
+        pack['release'] = BASE_TAG
+    manifest['packs'].extend(patch['packs'])
+    manifest['tag'] = TAG
+    manifest['files'].update(patch['files'])
+    groups = manifest['groups']
+    groups.update(patch['groups'])
+    groups['upgrade'] = sorted(patch['files'])
+    for shot, required in patch['shots'].items():
+        groups[shot] = sorted(set(groups[shot]).union(*(groups[k] for k in required)))
+    for name in ('film', 'build'):
+        groups[name] = sorted(set(groups[name]).union(groups['upgrade'], groups['cast']))
+
+
 @lru_cache(maxsize=1)
 def index():
-    manifest = json.loads((RECIPES / 'index.json').read_text('utf8'))
+    base = (RECIPES / 'index.json').read_bytes()
+    manifest = json.loads(base)
+    if manifest.get('tag') == BASE_TAG:
+        append_upgrade(manifest, base)
     if (manifest.get('format') != 1 or manifest.get('tag') != TAG or
             manifest.get('repository') != REPOSITORY):
         raise ValueError('还原脚本和版本清单不一致')
     packs = manifest['packs']
     for item in packs:
-        if (not re.fullmatch(r'luojia-\d{4}-[0-9a-f]{10}\.zst', item['name'])
+        if (item.get('release', TAG) not in TAGS
+                or not re.fullmatch(r'luojia-\d{4}-[0-9a-f]{10}\.zst', item['name'])
                 or not 0 < item['raw'] <= 128*MIB or not 0 < item['size'] <= 130*MIB
                 or not re.fullmatch('[0-9a-f]{64}', item['sha256'])):
             raise ValueError('分包索引损坏')
@@ -138,6 +168,19 @@ def layout():
     table = json.loads(zlib.decompress(raw))
     blocks, seq = table['blocks'], table['files']
     packs = index()['packs']
+    for i, pack in enumerate(packs):
+        if 'entries' not in pack:
+            continue
+        start = 0
+        for key in pack['entries']:
+            if key in seq or key not in index()['files']:
+                raise ValueError('人物增量包文件重名或缺少记录')
+            size = index()['files'][key]['size']
+            seq[key] = [len(blocks)]
+            blocks.append([i, start, size])
+            start += size
+        if start != pack['raw']:
+            raise ValueError('人物分包长度不符')
     if seq.keys() != index()['files'].keys():
         raise ValueError('文件清单不一致')
     for i, start, size in blocks:
@@ -165,8 +208,10 @@ def shots(spec):
     return sorted(result)
 
 
-def select(groups):
+def select(groups, classic=False):
     m = index()
+    if classic:
+        m = json.loads((RECIPES / 'index.json').read_text('utf8'))
     if not groups or 'all' in groups:
         return sorted(m['files'])
     if not set(groups) <= m['groups'].keys():
@@ -174,13 +219,20 @@ def select(groups):
     return sorted({name for g in groups for name in m['groups'][g]})
 
 
-def folder_for(source):
+def folder_for(source, tag=TAG):
+    # A mirror contains either both sibling release directories or one flat set.
+    if tag not in TAGS:
+        raise ValueError('未知的分包版本')
     if source:
         path = Path(source).expanduser().resolve()
         if not path.is_dir():
             raise FileNotFoundError('找不到分包目录 ' + str(path))
+        if (path/tag).is_dir():
+            return path/tag
+        if path.name in TAGS and path.name != tag and (path.parent/tag).is_dir():
+            return path.parent/tag
         return path
-    local = ROOT.parent / TAG
+    local = ROOT.parent / tag
     if (local / 'SHA256SUMS.txt').is_file():
         return local
     return None
@@ -188,21 +240,28 @@ def folder_for(source):
 
 def download(meta, source, offline):
     name = meta['name']
-    path = (source or CACHE) / name
+    tag = meta.get('release', TAG)
+    folder = folder_for(source, tag)
+    cache = CACHE.parent / tag
+    if (cache.parent.is_symlink() or cache.is_symlink() or
+            not cache.resolve().is_relative_to(ROOT)):
+        raise ValueError('缓存目录不能是指向外部的链接')
+    path = (folder or cache) / name
     if path.is_symlink():
         raise ValueError('拒绝符号链接 ' + name)
     if matches(path, meta):
         return path
-    if source or offline:
+    if folder or offline:
         raise ValueError(('分包校验失败 ' if path.exists() else '缺少分包 ') + name)
     if path.exists():
         raise ValueError('下载缓存校验失败，请移走此文件后重试 ' + str(path))
-    with tempfile.TemporaryDirectory(prefix='get-', dir=CACHE) as tmp:
+    cache.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='get-', dir=cache) as tmp:
         draft = Path(tmp) / name
         for attempt in range(4):
             try:
                 print('下载', name, flush=True)
-                with urllib.request.urlopen(BASE + name, timeout=120) as req, draft.open('wb') as dst:
+                with urllib.request.urlopen(BASE + tag + '/' + name, timeout=120) as req, draft.open('wb') as dst:
                     total = 0
                     while buf := req.read(MIB):
                         total += len(buf)
@@ -218,7 +277,7 @@ def download(meta, source, offline):
                 return path
             except (OSError, ValueError) as exc:
                 if attempt == 3:
-                    raise RuntimeError(f'无法获取 {name}。可用 --source 指向本地 {TAG} 分包目录。{exc}') from exc
+                    raise RuntimeError(f'无法获取 {name}。可用 --source 指向本地 {tag} 分包目录。{exc}') from exc
                 time.sleep(1 + 2*attempt)
 
 
@@ -253,9 +312,9 @@ def publish_file(draft, path):
         shutil.copyfileobj(src, dst, 2*MIB)
 
 
-def restore(groups=(), *, source=None, offline=False, verify=False, plan=False, edits=False, jobs=3):
+def restore(groups=(), *, source=None, offline=False, verify=False, plan=False, edits=False, jobs=3, classic=False):
     info = index()
-    names = select(groups)
+    names = select(groups, classic=classic)
     missing, changed = [], []
     for name in names:
         path = safe_path(name)
@@ -281,11 +340,16 @@ def restore(groups=(), *, source=None, offline=False, verify=False, plan=False, 
     blocks, seq = layout()
     used = sorted({blocks[b][0] for name in missing for b in seq[name]})
     packs = {i: info['packs'][i] for i in used}
-    folder = folder_for(source)
+    origins = {tag: folder_for(source, tag) for tag in TAGS}
     download_size = sum(p['size'] for p in packs.values())
     volume = sum(info['files'][k]['size'] for k in missing)
     raw = sum(p['raw'] for p in packs.values())
-    needed = raw + volume + (0 if folder else download_size)
+    by_tag = {tag: sum(p['size'] for p in packs.values() if p.get('release', TAG) == tag)
+              for tag in TAGS}
+    for tag, size in by_tag.items():
+        if size:
+            print(f'{tag} 素材 {size/MIB:.1f} MiB')
+    needed = raw + volume + sum(vol for tag, vol in by_tag.items() if not origins[tag])
     print(f'涉及 {len(used)} 个分包，合计 {download_size/MIB:.1f} MiB。还原 {len(missing)} 个文件，'
           f'合计 {volume/MIB:.1f} MiB。建议预留 {needed/(1024*MIB)+.25:.2f} GiB。', flush=True)
     if plan:
@@ -296,7 +360,7 @@ def restore(groups=(), *, source=None, offline=False, verify=False, plan=False, 
     if shutil.disk_usage(CACHE).free < needed + 64*MIB:
         raise OSError('磁盘空间不足，可先只取回一个镜头')
     with ThreadPoolExecutor(max_workers=max(1,min(6,jobs))) as pool:
-        sources = list(pool.map(lambda i: download(packs[i], folder, offline), used))
+        sources = list(pool.map(lambda i: download(packs[i], source, offline), used))
     # Verify all packs before writing any reconstructed scene. Temporary data go away on exit.
     with tempfile.TemporaryDirectory(prefix='restore-', dir=CACHE) as tmp, tempfile.TemporaryFile(dir=tmp) as backing:
         starts = {}
@@ -336,18 +400,20 @@ def check_packs(groups=(), source=None, jobs=3):
     blocks, seq = layout()
     names = select(groups)
     used = sorted({blocks[n][0] for name in names for n in seq[name]})
-    folder = folder_for(source) or CACHE
     packs = [info['packs'][i] for i in used]
     if not groups and len(packs) != len(info['packs']):
         raise ValueError('清单含未使用分包')
     with ThreadPoolExecutor(max_workers=max(1, min(6, jobs))) as pool:
-        list(pool.map(lambda p: download(p, folder, True), packs))
-    checksum = folder/'SHA256SUMS.txt'
-    if checksum.is_file():
-        rows = checksum.read_text('utf-8-sig').splitlines()
-        expected = sorted(p['sha256']+'  '+p['name'] for p in info['packs'])
-        if sorted(rows) != expected:
-            raise ValueError('SHA256SUMS.txt 与当前版本清单不符')
+        list(pool.map(lambda p: download(p, source, True), packs))
+    for tag in {item.get('release', TAG) for item in packs}:
+        folder = folder_for(source, tag) or CACHE.parent/tag
+        checksum = folder/'SHA256SUMS.txt'
+        if checksum.is_file():
+            rows = checksum.read_text('utf-8-sig').splitlines()
+            expected = sorted(p['sha256']+'  '+p['name'] for p in info['packs']
+                              if p.get('release', TAG) == tag)
+            if sorted(rows) != expected:
+                raise ValueError(f'{tag} 的 SHA256SUMS.txt 与当前版本清单不符')
     print('分包校验通过', len(packs), '件，共', sum(p['size'] for p in packs), '字节')
     return [p['name'] for p in packs]
 
@@ -357,6 +423,7 @@ def parser():
     g = p.add_mutually_exclusive_group()
     for name, note in [('master','总图与 14 个关联镜头'),('film','全部拍摄镜头、字体和环境声'),
                        ('post','合成用字体'),('audio','只有无音乐环境声'),('foley','原始拟音素材'),
+                       ('upgrade','只取 sources-v2 的人物增量'),('cast','人物装配素材，不含手机底片'),
                        ('build','程序化建模输入'),('libraries','四个独立素材工程')]:
         g.add_argument('--'+name, dest='group', action='store_const', const=name, help=note)
     g.add_argument('--shot',help='指定镜号，例如 S18 或 03-05,28')
@@ -364,7 +431,7 @@ def parser():
     mode.add_argument('--check-packs',action='store_true',help='只检查本地分包，支持按组选择')
     mode.add_argument('--verify', action='store_true',help='只读检查，不下载或覆盖')
     mode.add_argument('--plan', action='store_true',help='只计算完整体量，不下载')
-    p.add_argument('--source',type=Path,help='本地分包文件夹，缺件时不会联网')
+    p.add_argument('--source',type=Path,help='包含 sources-v1 和 sources-v2 的目录，指定后不联网')
     p.add_argument('--offline',action='store_true',help='仅使用本地分包或已验证缓存')
     p.add_argument('--jobs',type=int,default=3,help='下载并发数，1 到 6')
     return p
